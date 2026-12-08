@@ -1,0 +1,43 @@
+WITH CTE_1 as 
+(
+	SELECT date_trunc('month', report_date)::date AS kr_month
+		,ROUND(AVG(value)::numeric,3) as avg_month_rate_value
+	FROM key_rate_raw
+	WHERE txten = 'Rate on overnight loans of the NBU' 
+			and report_date >= '2018.12.01'
+	GROUP BY 1
+	ORDER BY 1
+),
+CTE_FX as 
+(
+	SELECT 	cc
+			,ROUND(AVG(rate/units),2) as USD_rate_avg
+			,date_trunc('month', exchangedate)::date AS fx_month
+	FROM fx_rates
+	WHERE cc = 'USD' and exchangedate >= '2018.12.01'
+	GROUP BY 3,1
+	order by 3
+),
+CTE_CPI as 
+(
+	SELECT month as cpi_month
+			,inflation_mom
+			,EXP(SUM(LN(1 + inflation_mom/100.0)) OVER (ORDER BY month)) AS price_index
+	FROM cpi_ukraine
+	WHERE month >= '2018.12.01'
+)
+SELECT 	kr_month 
+		,inflation_mom
+		,USD_rate_avg
+		,avg_month_rate_value 
+		,rate_primary 
+		,rate_secondary 
+		,vol_total
+		,ROUND((vol_total * (SELECT MAX(price_index) FROM CTE_CPI)/ price_index)::numeric, 0) AS real_vol_total
+		,ROUND((vol_total/USD_rate_avg)::numeric,2) as vol_total_USD
+		,ROUND(avg((vol_total/USD_rate_avg)::numeric) OVER (ORDER BY kr_month ROWS BETWEEN 2 PRECEDING AND CURRENT ROW),4) as Ковзке_сер_сума
+		,ROUND(avg(avg_month_rate_value ) OVER (ORDER BY kr_month ROWS BETWEEN 2 PRECEDING AND CURRENT ROW),4) as Ковзке_сер_номінальне
+FROM CTE_1
+LEFT JOIN mortgage_new on kr_month = month
+LEFT JOIN CTE_FX on fx_month = month
+LEFT JOIN CTE_CPI on cpi_month = month
